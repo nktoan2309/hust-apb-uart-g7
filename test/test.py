@@ -1,40 +1,56 @@
-# SPDX-FileCopyrightText: © 2024 Tiny Tapeout
-# SPDX-License-Identifier: Apache-2.0
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, Timer
 
 
 @cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
+async def reset_idle(dut):
 
-    # Set the clock period to 10 us (100 KHz)
-    clock = Clock(dut.clk, 10, unit="us")
-    cocotb.start_soon(clock.start())
-
-    # Reset
-    dut._log.info("Reset")
+    # Bat thiet ke
     dut.ena.value = 1
-    dut.ui_in.value = 0
+
+    # ui_in mapping:
+    # bit 0: UART RX = 1 (idle)
+    # bit 1: CTS_n = 1
+    # bit 2: SPI CS_n = 1 (inactive)
+    # bit 3: SPI SCLK = 0
+    # bit 4: SPI MOSI = 0
+    dut.ui_in.value = 0x07
+
     dut.uio_in.value = 0
+
+    # Reset active low
     dut.rst_n.value = 0
+
+    # Clock 25 MHz = 40 ns
+    cocotb.start_soon(
+        Clock(dut.clk, 40, unit="ns").start()
+    )
+
+    # Giu reset 10 chu ky
     await ClockCycles(dut.clk, 10)
+
+    # Nha reset
     dut.rst_n.value = 1
 
-    dut._log.info("Test project behavior")
+    # Cho mach on dinh
+    await ClockCycles(dut.clk, 10)
+    await Timer(1, unit="ns")
 
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
+    outputs = int(dut.uo_out.value)
+    uio_oe = int(dut.uio_oe.value)
 
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
+    # UART TX o muc cao khi idle
+    assert (outputs & 0x01) != 0, \
+        "UART TX khong o muc idle"
 
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
+    # RX_DONE = 0 sau reset
+    assert (outputs & 0x10) == 0, \
+        "RX_DONE khong bang 0"
 
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+    # Khong su dung bidirectional outputs
+    assert uio_oe == 0, \
+        "UIO_OE phai bang 0"
+
+    dut._log.info("APB-UART reset/idle test PASS")
